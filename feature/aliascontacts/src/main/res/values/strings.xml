@@ -24,7 +24,7 @@
     <string name="close">Close</string>
     <string name="blocked">Blocked</string>
     <string name="forward_emails_from">Forward emails from %s</string>
-    <string name="all_contacts_hint">Tap a contact to email them from its alias. Turn a contact off to block emails from it.</string>
+    <string name="all_contacts_hint">Contacts of your enabled aliases. Tap a contact to email them from its alias. Turn a contact off to block emails from it.</string>
     <plurals name="alias_contacts_header">
         <item quantity="one">%1$s · %2$d contact</item>
         <item quantity="other">%1$s · %2$d contacts</item>

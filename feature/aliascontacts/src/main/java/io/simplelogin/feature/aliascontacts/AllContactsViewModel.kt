@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
 
 /**
  * The SimpleLogin API only lists contacts per alias, so this view model pages through
@@ -171,11 +173,14 @@ internal class AllContactsViewModel @AssistedInject constructor(
     /** Returns the number of aliases on the page and the aliases of that page that have contacts. */
     private suspend fun fetchAliasPage(page: Int): Result<Pair<Int, List<AliasWithContacts>>, ApiError> =
         when (
-            val result = aliasesDatasource.fetchAliases(
-                apiKey = apiKey,
-                filterMode = AliasFilterMode.ALL,
-                pageId = page
-            )
+            val result = withRetry {
+                // Only enabled aliases: disabled ones don't receive emails, so their contacts are rarely useful
+                aliasesDatasource.fetchAliases(
+                    apiKey = apiKey,
+                    filterMode = AliasFilterMode.ENABLED,
+                    pageId = page
+                )
+            }
         ) {
             is Result.Failure -> Result.Failure(result.error)
             is Result.Success -> fetchContacts(aliases = result.value.aliases)
@@ -204,11 +209,13 @@ internal class AllContactsViewModel @AssistedInject constructor(
         var hasMorePages = true
         while (hasMorePages) {
             when (
-                val result = aliasDetailsDatasource.getContacts(
-                    apiKey = apiKey,
-                    aliasId = alias.id,
-                    page = page
-                )
+                val result = withRetry {
+                    aliasDetailsDatasource.getContacts(
+                        apiKey = apiKey,
+                        aliasId = alias.id,
+                        page = page
+                    )
+                }
             ) {
                 is Result.Failure -> return Result.Failure(result.error)
                 is Result.Success -> {
@@ -221,8 +228,35 @@ internal class AllContactsViewModel @AssistedInject constructor(
         return Result.Success(AliasWithContacts(alias = alias, contacts = contacts))
     }
 
+    /**
+     * Scanning every alias makes many requests in a row, so a single network hiccup
+     * (DNS lookup failure, dropped connection) or a rate limit response is likely at some point.
+     * Retry those with a backoff instead of failing the whole list.
+     */
+    private suspend fun <T> withRetry(call: suspend () -> Result<T, ApiError>): Result<T, ApiError> {
+        var attempt = 1
+        var result = call()
+        while (result is Result.Failure && attempt < MAX_ATTEMPTS && result.error.isRetryable()) {
+            val rateLimited = (result.error as? ApiError.HttpError)?.code == HTTP_TOO_MANY_REQUESTS
+            delay((if (rateLimited) RATE_LIMIT_DELAY_MS else RETRY_DELAY_MS) * attempt)
+            attempt += 1
+            result = call()
+        }
+        return result
+    }
+
+    private fun ApiError.isRetryable(): Boolean = when (this) {
+        is ApiError.UnknownError -> e is IOException
+        is ApiError.HttpError -> code == HTTP_TOO_MANY_REQUESTS || code >= HTTP_SERVER_ERROR
+    }
+
     private companion object {
-        const val MAX_CONCURRENT_REQUESTS = 4
+        const val MAX_CONCURRENT_REQUESTS = 2
+        const val MAX_ATTEMPTS = 4
+        const val RETRY_DELAY_MS = 1_000L
+        const val RATE_LIMIT_DELAY_MS = 3_000L
+        const val HTTP_TOO_MANY_REQUESTS = 429
+        const val HTTP_SERVER_ERROR = 500
         const val MIN_NEW_CONTACTS_PER_LOAD = 10
     }
 }
