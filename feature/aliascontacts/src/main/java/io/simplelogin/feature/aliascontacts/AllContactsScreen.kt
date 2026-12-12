@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
@@ -347,16 +346,6 @@ private fun LazyListScope.listFooter(
                 error = it,
                 onRetry = onRetry
             )
-            state.errorDetails?.let { details ->
-                SelectionContainer {
-                    Text(
-                        modifier = Modifier.padding(top = Spacing.regular),
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-            }
         }
     }
 }

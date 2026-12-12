@@ -24,11 +24,9 @@ import io.simplelogin.core.model.api.ContactID
 import io.simplelogin.core.model.preferences.ContactsViewMode
 import io.simplelogin.core.model.ui.AliasFilterMode
 import io.simplelogin.core.model.ui.ContactUiAction
-import io.simplelogin.core.network.BaseUrlProvider
 import io.simplelogin.core.network.datasource.AliasDetailsRemoteDatasource
 import io.simplelogin.core.network.datasource.AliasesRemoteDatasource
 import io.simplelogin.core.network.datasource.CustomDomainsRemoteDatasource
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,10 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.net.InetAddress
-import java.net.URI
 
 /**
  * The SimpleLogin API only lists contacts per alias, so this view model pages through
@@ -57,7 +52,6 @@ internal class AllContactsViewModel @AssistedInject constructor(
     private val aliasesDatasource: AliasesRemoteDatasource,
     private val aliasDetailsDatasource: AliasDetailsRemoteDatasource,
     private val actionHandler: ContactUiActionHandler,
-    private val baseUrlProvider: BaseUrlProvider,
     private val showSnackbarFailure: ShowSnackbarFailureUseCase,
     @ApplicationContext private val context: Context,
     private val customDomainsDatasource: CustomDomainsRemoteDatasource,
@@ -140,11 +134,8 @@ internal class AllContactsViewModel @AssistedInject constructor(
         recentContactsLoader.reset()
         when (val result = recentContactsLoader.loadNext()) {
             is Result.Failure -> {
-                val details = describeFailure(result.error)
-                Log.w(TAG, details)
-                _stateFlow.update {
-                    it.copy(isRefreshing = false, error = result.error, errorDetails = details)
-                }
+                logFailure(result.error)
+                _stateFlow.update { it.copy(isRefreshing = false, error = result.error) }
             }
 
             is Result.Success -> _stateFlow.update {
@@ -224,7 +215,6 @@ internal class AllContactsViewModel @AssistedInject constructor(
         _stateFlow.update {
             it.copy(
                 error = null,
-                errorDetails = null,
                 isRefreshing = state.groups.isEmpty(),
                 isLoadingMore = state.groups.isNotEmpty()
             )
@@ -292,15 +282,13 @@ internal class AllContactsViewModel @AssistedInject constructor(
         do {
             when (val result = fetchAliasPage(page)) {
                 is Result.Failure -> {
-                    val details = describeFailure(result.error)
-                    Log.w(TAG, details)
+                    logFailure(result.error)
                     _stateFlow.update {
                         it.copy(
                             nextAliasPage = page,
                             isRefreshing = false,
                             isLoadingMore = false,
-                            error = result.error,
-                            errorDetails = details
+                            error = result.error
                         )
                     }
                     return
@@ -437,28 +425,13 @@ internal class AllContactsViewModel @AssistedInject constructor(
         return result
     }
 
-    /** Diagnostic text shown under the error, to find out why loading fails on some devices. */
-    private suspend fun describeFailure(error: ApiError): String {
+    /** Log which request failed and why, to diagnose loading failures. */
+    private fun logFailure(error: ApiError) {
         val cause = when (error) {
             is ApiError.HttpError -> "HTTP ${error.code} ${error.errorMessage.orEmpty()}"
-            is ApiError.UnknownError -> generateSequence<Throwable>(error.e) { it.cause }
-                .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+            is ApiError.UnknownError -> error.e.toString()
         }
-        val baseUrl = baseUrlProvider.getBaseUrl()
-        val host = runCatching { URI(baseUrl).host }.getOrNull()
-        val dnsCheck = host?.let {
-            withContext(Dispatchers.IO) {
-                runCatching { InetAddress.getAllByName(it).joinToString { address -> address.hostAddress.orEmpty() } }
-                    .fold(onSuccess = { "resolves to $it" }, onFailure = { "lookup failed: ${it.message}" })
-            }
-        }
-        return listOf(
-            "Failed request: ${lastFailedRequest ?: "unknown"}",
-            "Cause: $cause",
-            "Server: $baseUrl",
-            "DNS check now: ${dnsCheck ?: "invalid server URL"}",
-            "Aliases checked: ${_stateFlow.value.checkedAliasCount}"
-        ).joinToString("\n")
+        Log.w(TAG, "Failed request: ${lastFailedRequest ?: "unknown"}. Cause: $cause")
     }
 
     private fun ApiError.isRetryable(): Boolean = when (this) {

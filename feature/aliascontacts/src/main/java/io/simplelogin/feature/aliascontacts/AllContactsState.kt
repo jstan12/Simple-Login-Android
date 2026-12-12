@@ -33,8 +33,7 @@ internal data class AllContactsState(
     // Domains of the aliases seen so far plus the user's custom domains, for the domain filter
     val knownDomains: Set<String> = emptySet(),
     val hiddenDomains: Set<String> = emptySet(),
-    val error: ApiError? = null,
-    val errorDetails: String? = null
+    val error: ApiError? = null
 ) {
     val contactCount: Int
         get() = groups.sumOf { it.contacts.size }
