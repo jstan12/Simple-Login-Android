@@ -33,6 +33,7 @@ import io.simplelogin.core.model.api.CustomDomain
 import io.simplelogin.feature.accountsettings.AccountSettingsScreen
 import io.simplelogin.feature.aliasactivities.AliasActivitiesScreen
 import io.simplelogin.feature.aliascontacts.AliasContactsScreen
+import io.simplelogin.feature.aliascontacts.AllContactsScreen
 import io.simplelogin.feature.aliasdetail.AliasDetailPlaceholderScreen
 import io.simplelogin.feature.aliasdetail.AliasDetailScreen
 import io.simplelogin.feature.auth.ui.LoginMasterScreen
@@ -71,6 +72,10 @@ data object DeviceSettingsDestination : NavKey
 
 @Serializable
 data class AccountSettingsDestination(val apiKey: String) : NavKey
+
+// Start screen after logging in: contacts of all aliases
+@Serializable
+data class ContactsHomeDestination(val apiKey: String) : NavKey
 
 @Serializable
 data class MailboxesDestination(val apiKey: String) : NavKey
@@ -193,6 +198,13 @@ fun AppRoot(
                 AccountSettingsScreen(
                     apiKeyValue = key.apiKey,
                     onDismiss = viewModel::goBack
+                )
+            }
+
+            entry<ContactsHomeDestination> { key ->
+                AllContactsScreen(
+                    apiKeyValue = key.apiKey,
+                    onOpenDrawer = onOpenDrawer
                 )
             }
 

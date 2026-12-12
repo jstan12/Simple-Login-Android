@@ -17,7 +17,10 @@ data class DevicePreferences(
         .toList(),
     val defaultPrefix: DefaultPrefix = DefaultPrefix.RANDOM_WORD,
     val prefixRandomCharacterCount: Int = 5,
-    val contactCellSelection: ContactCellSelection = ContactCellSelection.Default
+    val contactCellSelection: ContactCellSelection = ContactCellSelection.Default,
+    // Alias domains whose contacts are not shown on the all-contacts screen
+    val hiddenContactDomains: Set<String> = emptySet(),
+    val contactsViewMode: ContactsViewMode = ContactsViewMode.RECENT
 ) {
     companion object {
         val Default = DevicePreferences()
@@ -63,6 +66,14 @@ enum class DefaultPrefix {
 
 enum class Theme {
     LIGHT, DARK, MATCH_SYSTEM
+}
+
+enum class ContactsViewMode {
+    // The most recently used contacts across all aliases
+    RECENT,
+
+    // All contacts, grouped by alias
+    BY_ALIAS
 }
 
 enum class ContactCellSelection {

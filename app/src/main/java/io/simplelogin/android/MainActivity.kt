@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ContactSupport
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AllInbox
+import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
@@ -165,6 +167,12 @@ class MainActivity : AppCompatActivity() {
                                 userInfo = userInfo,
                                 onUserInfoClick = {
                                     openAccountSettings()
+                                },
+                                onAliasesClick = {
+                                    closeDrawerAndExecute(appRootViewModel::showAliasesScreen)
+                                },
+                                onContactsClick = {
+                                    closeDrawerAndExecute(appRootViewModel::showAllContactsScreen)
                                 },
                                 onMailboxesClick = {
                                     closeDrawerAndExecute(appRootViewModel::showMailboxesScreen)
@@ -367,6 +375,8 @@ private fun Drawer(
     appVersion: String,
     userInfo: UserInfo?,
     onUserInfoClick: () -> Unit,
+    onAliasesClick: () -> Unit,
+    onContactsClick: () -> Unit,
     onMailboxesClick: () -> Unit,
     onCustomDomainsClick: () -> Unit,
     onAccountSettingsClick: () -> Unit,
@@ -380,6 +390,22 @@ private fun Drawer(
         userInfo?.let {
             UserInfoCard(userInfo = it, onClick = onUserInfoClick)
         }
+
+        NavigationDrawerItem(
+            label = { Text(text = stringResource(R.string.aliases)) },
+            icon = { Icon(imageVector = Icons.Outlined.AlternateEmail, contentDescription = null) },
+            shape = RectangleShape,
+            selected = false,
+            onClick = onAliasesClick
+        )
+
+        NavigationDrawerItem(
+            label = { Text(text = stringResource(R.string.contacts)) },
+            icon = { Icon(imageVector = Icons.Outlined.Contacts, contentDescription = null) },
+            shape = RectangleShape,
+            selected = false,
+            onClick = onContactsClick
+        )
 
         NavigationDrawerItem(
             label = { Text(text = stringResource(R.string.mailboxes)) },

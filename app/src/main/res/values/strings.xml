@@ -24,6 +24,8 @@
     <string name="alias_is_unpinned">\"%s\" is unpinned</string>
     <string name="alias_is_deleted">\"%s\" is deleted</string>
     <string name="note">Note</string>
+    <string name="aliases">Aliases</string>
+    <string name="contacts">Contacts</string>
     <string name="mailboxes">Mailboxes</string>
     <string name="create_new_alias">Create new alias</string>
     <string name="random_alias_by_word">Random by word</string>

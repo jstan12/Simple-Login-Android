@@ -67,7 +67,7 @@ class AppRootViewModel @Inject constructor(
                     }
 
                     it.apiKey?.let { apiKey ->
-                        add(HomeDestination(apiKey.value))
+                        add(ContactsHomeDestination(apiKey.value))
                     } ?: add(LogInDestination)
                 }
             }
@@ -105,6 +105,15 @@ class AppRootViewModel @Inject constructor(
         addToBackStackWithApiKey { apiKey ->
             AccountSettingsDestination(apiKey.value)
         }
+    }
+
+    // Contacts and Aliases act like tabs: picking one in the drawer makes it the only screen
+    fun showAllContactsScreen() {
+        replaceBackStackWithApiKey { apiKey -> ContactsHomeDestination(apiKey.value) }
+    }
+
+    fun showAliasesScreen() {
+        replaceBackStackWithApiKey { apiKey -> HomeDestination(apiKey.value) }
     }
 
     fun showMailboxesScreen() {
@@ -179,6 +188,17 @@ class AppRootViewModel @Inject constructor(
         _navBackStack.value.apply {
             if (lastOrNull() != navKey) {
                 add(navKey)
+            }
+        }
+    }
+
+    private fun replaceBackStackWithApiKey(block: (ApiKey) -> NavKey) {
+        withApiKey {
+            val destination = block(it)
+            _navBackStack.value.apply {
+                if (size == 1 && first() == destination) return@withApiKey
+                clear()
+                add(destination)
             }
         }
     }
