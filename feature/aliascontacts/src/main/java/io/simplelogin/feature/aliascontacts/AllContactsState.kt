@@ -18,7 +18,8 @@ internal data class AllContactsState(
     val isRefreshing: Boolean = true,
     val canLoadMore: Boolean = false,
     val isLoadingMore: Boolean = false,
-    val error: ApiError? = null
+    val error: ApiError? = null,
+    val errorDetails: String? = null
 ) {
     val contactCount: Int
         get() = groups.sumOf { it.contacts.size }

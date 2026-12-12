@@ -1,5 +1,6 @@
 package io.simplelogin.feature.aliascontacts
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
@@ -15,8 +16,10 @@ import io.simplelogin.core.model.api.Contact
 import io.simplelogin.core.model.api.ContactID
 import io.simplelogin.core.model.ui.AliasFilterMode
 import io.simplelogin.core.model.ui.ContactUiAction
+import io.simplelogin.core.network.BaseUrlProvider
 import io.simplelogin.core.network.datasource.AliasDetailsRemoteDatasource
 import io.simplelogin.core.network.datasource.AliasesRemoteDatasource
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,7 +32,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
 
 /**
  * The SimpleLogin API only lists contacts per alias, so this view model pages through
@@ -40,7 +46,8 @@ internal class AllContactsViewModel @AssistedInject constructor(
     @Assisted private val apiKeyValue: String,
     private val aliasesDatasource: AliasesRemoteDatasource,
     private val aliasDetailsDatasource: AliasDetailsRemoteDatasource,
-    private val actionHandler: ContactUiActionHandler
+    private val actionHandler: ContactUiActionHandler,
+    private val baseUrlProvider: BaseUrlProvider
 ) : ViewModel() {
     private val _stateFlow = MutableStateFlow(AllContactsState.Default)
     val stateFlow: StateFlow<AllContactsState> = _stateFlow.asStateFlow()
@@ -48,6 +55,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
     // Limit parallel requests so we don't hit the API rate limit
     private val requestSemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
     private var loadJob: Job? = null
+    private var lastFailedRequest: String? = null
 
     private val apiKey: ApiKey
         get() = ApiKey(apiKeyValue)
@@ -80,6 +88,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
         _stateFlow.update {
             it.copy(
                 error = null,
+                errorDetails = null,
                 isRefreshing = state.groups.isEmpty(),
                 isLoadingMore = state.groups.isNotEmpty()
             )
@@ -136,12 +145,15 @@ internal class AllContactsViewModel @AssistedInject constructor(
         do {
             when (val result = fetchAliasPage(page)) {
                 is Result.Failure -> {
+                    val details = describeFailure(result.error)
+                    Log.w(TAG, details)
                     _stateFlow.update {
                         it.copy(
                             nextAliasPage = page,
                             isRefreshing = false,
                             isLoadingMore = false,
-                            error = result.error
+                            error = result.error,
+                            errorDetails = details
                         )
                     }
                     return
@@ -173,7 +185,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
     /** Returns the number of aliases on the page and the aliases of that page that have contacts. */
     private suspend fun fetchAliasPage(page: Int): Result<Pair<Int, List<AliasWithContacts>>, ApiError> =
         when (
-            val result = withRetry {
+            val result = withRetry(description = "alias list page $page") {
                 // Only enabled aliases: disabled ones don't receive emails, so their contacts are rarely useful
                 aliasesDatasource.fetchAliases(
                     apiKey = apiKey,
@@ -209,7 +221,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
         var hasMorePages = true
         while (hasMorePages) {
             when (
-                val result = withRetry {
+                val result = withRetry(description = "contacts of ${alias.email} page $page") {
                     aliasDetailsDatasource.getContacts(
                         apiKey = apiKey,
                         aliasId = alias.id,
@@ -233,7 +245,10 @@ internal class AllContactsViewModel @AssistedInject constructor(
      * (DNS lookup failure, dropped connection) or a rate limit response is likely at some point.
      * Retry those with a backoff instead of failing the whole list.
      */
-    private suspend fun <T> withRetry(call: suspend () -> Result<T, ApiError>): Result<T, ApiError> {
+    private suspend fun <T> withRetry(
+        description: String,
+        call: suspend () -> Result<T, ApiError>
+    ): Result<T, ApiError> {
         var attempt = 1
         var result = call()
         while (result is Result.Failure && attempt < MAX_ATTEMPTS && result.error.isRetryable()) {
@@ -242,7 +257,34 @@ internal class AllContactsViewModel @AssistedInject constructor(
             attempt += 1
             result = call()
         }
+        if (result is Result.Failure) {
+            lastFailedRequest = "$description (after $attempt attempts)"
+        }
         return result
+    }
+
+    /** Diagnostic text shown under the error, to find out why loading fails on some devices. */
+    private suspend fun describeFailure(error: ApiError): String {
+        val cause = when (error) {
+            is ApiError.HttpError -> "HTTP ${error.code} ${error.errorMessage.orEmpty()}"
+            is ApiError.UnknownError -> generateSequence<Throwable>(error.e) { it.cause }
+                .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+        }
+        val baseUrl = baseUrlProvider.getBaseUrl()
+        val host = runCatching { URI(baseUrl).host }.getOrNull()
+        val dnsCheck = host?.let {
+            withContext(Dispatchers.IO) {
+                runCatching { InetAddress.getAllByName(it).joinToString { address -> address.hostAddress.orEmpty() } }
+                    .fold(onSuccess = { "resolves to $it" }, onFailure = { "lookup failed: ${it.message}" })
+            }
+        }
+        return listOf(
+            "Failed request: ${lastFailedRequest ?: "unknown"}",
+            "Cause: $cause",
+            "Server: $baseUrl",
+            "DNS check now: ${dnsCheck ?: "invalid server URL"}",
+            "Aliases checked: ${_stateFlow.value.checkedAliasCount}"
+        ).joinToString("\n")
     }
 
     private fun ApiError.isRetryable(): Boolean = when (this) {
@@ -251,6 +293,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
     }
 
     private companion object {
+        const val TAG = "AllContacts"
         const val MAX_CONCURRENT_REQUESTS = 2
         const val MAX_ATTEMPTS = 4
         const val RETRY_DELAY_MS = 1_000L
