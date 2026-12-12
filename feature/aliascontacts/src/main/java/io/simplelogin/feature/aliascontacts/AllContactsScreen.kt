@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +65,8 @@ import io.simplelogin.core.model.ui.ContactUiAction
 @Composable
 fun AllContactsScreen(
     apiKeyValue: String,
-    onDismiss: () -> Unit
+    // Shown as the app's start screen: a menu button opens the navigation drawer
+    onOpenDrawer: () -> Unit
 ) {
     val viewModel = hiltViewModel { factory: AllContactsViewModel.Factory ->
         factory.create(apiKeyValue = apiKeyValue)
@@ -112,10 +113,10 @@ fun AllContactsScreen(
             TopAppBar(
                 title = { Text(text = stringResource(R.string.contacts)) },
                 navigationIcon = {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onOpenDrawer) {
                         Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.close)
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = stringResource(R.string.open_menu)
                         )
                     }
                 },

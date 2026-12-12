@@ -73,8 +73,9 @@ data object DeviceSettingsDestination : NavKey
 @Serializable
 data class AccountSettingsDestination(val apiKey: String) : NavKey
 
+// Start screen after logging in: contacts of all aliases
 @Serializable
-data class AllContactsDestination(val apiKey: String) : NavKey
+data class ContactsHomeDestination(val apiKey: String) : NavKey
 
 @Serializable
 data class MailboxesDestination(val apiKey: String) : NavKey
@@ -200,10 +201,10 @@ fun AppRoot(
                 )
             }
 
-            entry<AllContactsDestination>(metadata = dialogMetadata) { key ->
+            entry<ContactsHomeDestination> { key ->
                 AllContactsScreen(
                     apiKeyValue = key.apiKey,
-                    onDismiss = viewModel::goBack
+                    onOpenDrawer = onOpenDrawer
                 )
             }
 
