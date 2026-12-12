@@ -161,7 +161,9 @@ fun AllContactsScreen(
                     }
 
                     if (isRecent) {
-                        recentContacts(recent = visibleRecent, onAction = viewModel::handleAction)
+                        visibleRecent.forEach { group ->
+                            recentGroup(group = group, onAction = viewModel::handleAction)
+                        }
                     } else {
                         visibleGroups.forEach { group ->
                             aliasGroup(
@@ -190,13 +192,16 @@ private fun hintText(isRecent: Boolean, isSearching: Boolean): Int = when {
     else -> R.string.all_contacts_hint
 }
 
-private fun LazyListScope.recentContacts(
-    recent: List<RecentContact>,
+private fun LazyListScope.recentGroup(
+    group: RecentAliasGroup,
     onAction: (Contact, ContactUiAction) -> Unit
 ) {
-    val lastIndex = recent.lastIndex
+    stickyHeader(key = "recent_alias_${group.alias.id.value}") {
+        AliasHeader(email = group.alias.email, contactCount = group.contacts.size, hasMore = false)
+    }
+    val lastIndex = group.contacts.lastIndex
     itemsIndexed(
-        items = recent,
+        items = group.contacts,
         key = { _, item -> "recent_${item.reverseAliasAddress}" }
     ) { index, item ->
         val contact = item.contactForActions
@@ -204,12 +209,13 @@ private fun LazyListScope.recentContacts(
             clipShape = groupedRowShape(isFirst = index == 0, isLast = index == lastIndex),
             contact = contact,
             onAction = { onAction(contact, it) },
-            aliasEmail = item.alias.email,
             lastUsedTimestamp = item.timestamp,
             canToggle = item.contact != null
         )
         if (index < lastIndex) {
             HorizontalDivider()
+        } else {
+            Spacer(modifier = Modifier.height(Spacing.large))
         }
     }
 }

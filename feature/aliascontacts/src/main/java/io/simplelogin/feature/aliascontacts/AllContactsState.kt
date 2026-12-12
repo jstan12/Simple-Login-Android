@@ -21,7 +21,7 @@ internal val Alias.domain: String
 internal data class AllContactsState(
     val viewMode: ContactsViewMode = ContactsViewMode.RECENT,
     // Contacts of the RECENT view mode
-    val recent: List<RecentContact> = emptyList(),
+    val recent: List<RecentAliasGroup> = emptyList(),
     // Only aliases that have at least one contact, in the same order as the alias list
     val groups: List<AliasWithContacts> = emptyList(),
     // Next page of aliases to scan for contacts
@@ -44,12 +44,16 @@ internal data class AllContactsState(
     }
 }
 
-internal fun List<RecentContact>.searchRecent(query: String): List<RecentContact> {
+internal fun List<RecentAliasGroup>.searchRecent(query: String): List<RecentAliasGroup> {
     val trimmedQuery = query.trim()
     if (trimmedQuery.isEmpty()) return this
-    return filter {
-        it.email.contains(trimmedQuery, ignoreCase = true) ||
-            it.alias.email.contains(trimmedQuery, ignoreCase = true)
+    return mapNotNull { group ->
+        if (group.alias.email.contains(trimmedQuery, ignoreCase = true)) {
+            group
+        } else {
+            val contacts = group.contacts.filter { it.email.contains(trimmedQuery, ignoreCase = true) }
+            if (contacts.isEmpty()) null else group.copy(contacts = contacts)
+        }
     }
 }
 

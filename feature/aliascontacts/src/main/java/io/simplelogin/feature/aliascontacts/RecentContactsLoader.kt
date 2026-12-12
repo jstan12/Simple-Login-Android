@@ -35,28 +35,40 @@ internal data class RecentContact(
         )
 }
 
+/** The latest contacts of one alias, for the Recent view. */
+internal data class RecentAliasGroup(
+    val alias: Alias,
+    val contacts: List<RecentContact>
+)
+
 /** Time the API sorts aliases by: the latest of creation and latest email activity. */
 private val Alias.sortTimestamp: Double
     get() = maxOf(creationTimestamp, latestActivity?.timestamp ?: 0.0)
 
 /**
- * Finds the [RECENT_COUNT] contacts with the most recent email activity across all aliases.
- *
- * The API has no such endpoint, so this reads the latest activities of each alias. Aliases come
- * pinned first, then sorted by latest activity, so it can stop as soon as the remaining aliases
- * are all older than the oldest contact kept.
+ * Finds the [CONTACTS_PER_ALIAS] latest contacts of the [ALIAS_COUNT] most recently used aliases,
+ * with few requests to stay clear of the API rate limit: the first alias page, the latest
+ * activities of each alias, its first contact page, and a direct lookup for contacts not on it.
  */
 internal class RecentContactsLoader(
     private val fetchAliasPage: suspend (page: Int) -> Result<List<Alias>, ApiError>,
     private val fetchActivities: suspend (Alias) -> Result<List<AliasActivity>, ApiError>,
     private val fetchContactPage: suspend (Alias, page: Int) -> Result<List<Contact>, ApiError>,
+    // Returns the existing contact of an alias by email, or null
+    private val findContact: suspend (Alias, email: String) -> Contact?,
     private val isHidden: (Alias) -> Boolean,
     private val onAliasesSeen: (List<Alias>) -> Unit,
     private val semaphore: Semaphore
 ) {
-    suspend fun load(): Result<List<RecentContact>, ApiError> {
-        // Latest activity per contact, keyed by reverse-alias address which is unique per contact
-        val latest = mutableMapOf<String, RecentContact>()
+    suspend fun load(): Result<List<RecentAliasGroup>, ApiError> =
+        when (val result = fetchRecentAliases()) {
+            is Result.Failure -> Result.Failure(result.error)
+            is Result.Success -> loadGroups(result.value)
+        }
+
+    /** Aliases come pinned first, then by latest activity. Read pages until past the pinned ones. */
+    private suspend fun fetchRecentAliases(): Result<List<Alias>, ApiError> {
+        val aliases = mutableListOf<Alias>()
         var page = 0
         var error: ApiError? = null
         var done = false
@@ -64,87 +76,72 @@ internal class RecentContactsLoader(
             when (val result = fetchAliasPage(page)) {
                 is Result.Failure -> error = result.error
                 is Result.Success -> {
-                    val aliases = result.value
-                    onAliasesSeen(aliases)
-                    error = collectActivities(aliases.filterNot(isHidden), latest)
+                    onAliasesSeen(result.value)
+                    aliases += result.value
                     page += 1
-                    done = page >= MAX_ALIAS_PAGES || aliases.size < PAGE_SIZE || hasAllRecent(aliases, latest)
+                    val pastPinned = result.value.any { !it.pinned }
+                    done = pastPinned || result.value.size < PAGE_SIZE || page >= MAX_ALIAS_PAGES
                 }
             }
         }
         return if (error != null) {
             Result.Failure(error)
         } else {
-            Result.Success(resolveContacts(latest.values.sortedByDescending { it.timestamp }.take(RECENT_COUNT)))
+            Result.Success(
+                aliases
+                    .filter { it.latestActivity != null && !isHidden(it) }
+                    .sortedByDescending { it.sortTimestamp }
+                    .take(ALIAS_COUNT)
+            )
         }
     }
 
-    private suspend fun collectActivities(aliases: List<Alias>, latest: MutableMap<String, RecentContact>): ApiError? {
+    private suspend fun loadGroups(aliases: List<Alias>): Result<List<RecentAliasGroup>, ApiError> {
         val results = coroutineScope {
-            aliases
-                .filter { it.latestActivity != null }
-                .map { alias -> async { semaphore.withPermit { alias to fetchActivities(alias) } } }
-                .awaitAll()
+            aliases.map { alias -> async { semaphore.withPermit { fetchActivities(alias) } } }.awaitAll()
         }
-        for ((alias, result) in results) {
-            if (result is Result.Success) {
-                result.value.forEach { activity -> latest.keepLatest(activity.toRecentContact(alias)) }
-            }
-        }
-        return results.firstNotNullOfOrNull { (_, result) ->
+        val error = results.firstNotNullOfOrNull { result ->
             when (result) {
                 is Result.Failure -> result.error
                 is Result.Success -> null
             }
         }
-    }
+        if (error != null) return Result.Failure(error)
 
-    private fun MutableMap<String, RecentContact>.keepLatest(recent: RecentContact) {
-        val existing = this[recent.reverseAliasAddress]
-        if (existing == null || existing.timestamp < recent.timestamp) {
-            this[recent.reverseAliasAddress] = recent
-        }
-    }
-
-    private fun hasAllRecent(aliases: List<Alias>, latest: Map<String, RecentContact>): Boolean {
-        val top = latest.values.sortedByDescending { it.timestamp }.take(RECENT_COUNT)
-        // Aliases after this page are older than the last non-pinned alias of this page
-        val lastNonPinned = aliases.lastOrNull { !it.pinned }
-        return top.size >= RECENT_COUNT && lastNonPinned != null && lastNonPinned.sortTimestamp < top.last().timestamp
-    }
-
-    /** Find the contact records, needed to block/unblock, in the first contact pages of each alias. */
-    private suspend fun resolveContacts(recent: List<RecentContact>): List<RecentContact> {
-        val found = coroutineScope {
-            recent.groupBy { it.alias.id }.values.map { items ->
-                async {
-                    semaphore.withPermit {
-                        findContacts(items.first().alias, items.map { it.reverseAliasAddress }.toSet())
-                    }
-                }
-            }.awaitAll()
-        }.fold(emptyMap<String, Contact>()) { all, contacts -> all + contacts }
-        return recent.map { it.copy(contact = found[it.reverseAliasAddress]) }
-    }
-
-    private suspend fun findContacts(alias: Alias, reverseAliasAddresses: Set<String>): Map<String, Contact> {
-        val found = mutableMapOf<String, Contact>()
-        var page = 0
-        var hasMorePages = true
-        while (hasMorePages && page < MAX_CONTACT_PAGES && !found.keys.containsAll(reverseAliasAddresses)) {
-            when (val result = fetchContactPage(alias, page)) {
-                // Not fatal: the contact is still shown, just without the block switch
-                is Result.Failure -> hasMorePages = false
-                is Result.Success -> {
-                    result.value
-                        .filter { it.reverseAliasAddress in reverseAliasAddresses }
-                        .associateByTo(found) { it.reverseAliasAddress }
-                    hasMorePages = result.value.size >= PAGE_SIZE
-                    page += 1
-                }
+        val groups = aliases.zip(results).mapNotNull { (alias, result) ->
+            val activities = when (result) {
+                is Result.Success -> result.value
+                is Result.Failure -> emptyList()
             }
+            val contacts = activities
+                .sortedByDescending { it.timestamp }
+                .map { it.toRecentContact(alias) }
+                .distinctBy { it.reverseAliasAddress }
+                .take(CONTACTS_PER_ALIAS)
+            if (contacts.isEmpty()) null else RecentAliasGroup(alias = alias, contacts = contacts)
         }
-        return found
+        val resolved = coroutineScope {
+            groups.map { group -> async { group.copy(contacts = resolveContacts(group)) } }.awaitAll()
+        }
+        return Result.Success(resolved)
+    }
+
+    /**
+     * Find the contact records, needed to block/unblock: first on the alias's first contact page,
+     * then by looking each remaining one up directly.
+     */
+    private suspend fun resolveContacts(group: RecentAliasGroup): List<RecentContact> {
+        val firstPage = semaphore.withPermit { fetchContactPage(group.alias, 0) }
+        val known = when (firstPage) {
+            is Result.Success -> firstPage.value.associateBy { it.reverseAliasAddress }
+            is Result.Failure -> emptyMap()
+        }
+        return group.contacts.map { recent ->
+            val contact = known[recent.reverseAliasAddress]
+                ?: semaphore.withPermit { findContact(group.alias, recent.email) }
+                    ?.takeIf { it.reverseAliasAddress == recent.reverseAliasAddress }
+            recent.copy(contact = contact)
+        }
     }
 
     private fun AliasActivity.toRecentContact(alias: Alias) = RecentContact(
@@ -157,8 +154,8 @@ internal class RecentContactsLoader(
     )
 
     companion object {
-        const val RECENT_COUNT = 25
-        private const val MAX_ALIAS_PAGES = 10
-        private const val MAX_CONTACT_PAGES = 5
+        const val ALIAS_COUNT = 5
+        const val CONTACTS_PER_ALIAS = 5
+        private const val MAX_ALIAS_PAGES = 3
     }
 }

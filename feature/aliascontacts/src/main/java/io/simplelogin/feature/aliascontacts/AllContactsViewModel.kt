@@ -114,10 +114,27 @@ internal class AllContactsViewModel @AssistedInject constructor(
             }
         },
         fetchContactPage = ::fetchContactPage,
+        findContact = ::findContact,
         isHidden = { it.domain in _stateFlow.value.hiddenDomains },
         onAliasesSeen = { aliases -> addKnownDomains(aliases.map { it.domain }) },
         semaphore = requestSemaphore
     )
+
+    /**
+     * Look up an existing contact by email: creating a contact that already exists returns it.
+     * If it didn't exist and got created, delete it again so the lookup has no side effect.
+     */
+    private suspend fun findContact(alias: Alias, email: String): Contact? =
+        when (val result = aliasDetailsDatasource.createContact(apiKey = apiKey, aliasId = alias.id, email = email)) {
+            is Result.Failure -> null
+            is Result.Success -> {
+                val contact = result.value
+                if (!contact.existed) {
+                    aliasDetailsDatasource.deleteContact(apiKey = apiKey, contact = contact)
+                }
+                contact.takeIf { it.existed }
+            }
+        }
 
     private suspend fun loadRecent() {
         when (val result = recentContactsLoader.load()) {
@@ -202,7 +219,9 @@ internal class AllContactsViewModel @AssistedInject constructor(
                 ContactUiActionResult.DELETED ->
                     _stateFlow.update { state ->
                         state.copy(
-                            recent = state.recent.filterNot { it.contact?.id == contact.id },
+                            recent = state.recent.map { group ->
+                                group.copy(contacts = group.contacts.filterNot { it.contact?.id == contact.id })
+                            },
                             groups = state.groups
                                 .map { group ->
                                     group.copy(contacts = group.contacts.filterNot { it.id == contact.id })
@@ -222,8 +241,13 @@ internal class AllContactsViewModel @AssistedInject constructor(
                 groups = state.groups.map { group ->
                     group.copy(contacts = group.contacts.map { if (it.id == id) transform(it) else it })
                 },
-                recent = state.recent.map { recent ->
-                    recent.contact?.takeIf { it.id == id }?.let { recent.copy(contact = transform(it)) } ?: recent
+                recent = state.recent.map { group ->
+                    group.copy(
+                        contacts = group.contacts.map { recent ->
+                            val contact = recent.contact?.takeIf { it.id == id }
+                            if (contact != null) recent.copy(contact = transform(contact)) else recent
+                        }
+                    )
                 }
             )
         }
