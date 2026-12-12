@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,24 +24,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.simplelogin.core.designsystem.theme.Spacing
+import io.simplelogin.core.model.preferences.ContactsViewMode
 
 /** Lets the user choose the alias domains whose contacts are shown on the all-contacts screen. */
 @Composable
 internal fun DomainFilterDialog(
+    viewMode: ContactsViewMode,
     knownDomains: Set<String>,
     hiddenDomains: Set<String>,
-    onSave: (Set<String>) -> Unit,
+    onSave: (ContactsViewMode, Set<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     // Hidden domains are listed too, even if no alias of theirs was seen yet, so they can be shown again
     val domains = remember(knownDomains, hiddenDomains) { (knownDomains + hiddenDomains).sorted() }
     var hidden by remember { mutableStateOf(hiddenDomains) }
+    var selectedViewMode by remember { mutableStateOf(viewMode) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.domains_to_show)) },
+        title = { Text(text = stringResource(R.string.contact_filters)) },
         text = {
             Column {
+                Text(text = stringResource(R.string.view), style = MaterialTheme.typography.titleSmall)
+                ContactsViewMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedViewMode = mode },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedViewMode == mode, onClick = { selectedViewMode = mode })
+                        Text(text = stringResource(mode.title))
+                    }
+                }
+                Text(
+                    modifier = Modifier.padding(top = Spacing.regular),
+                    text = stringResource(R.string.domains_to_show),
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Text(
                     text = stringResource(R.string.domains_to_show_description),
                     style = MaterialTheme.typography.bodySmall,
@@ -65,7 +88,7 @@ internal fun DomainFilterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(hidden) }) {
+            TextButton(onClick = { onSave(selectedViewMode, hidden) }) {
                 Text(text = stringResource(R.string.save))
             }
         },
@@ -76,3 +99,9 @@ internal fun DomainFilterDialog(
         }
     )
 }
+
+private val ContactsViewMode.title: Int
+    get() = when (this) {
+        ContactsViewMode.RECENT -> R.string.view_recent
+        ContactsViewMode.BY_ALIAS -> R.string.view_by_alias
+    }

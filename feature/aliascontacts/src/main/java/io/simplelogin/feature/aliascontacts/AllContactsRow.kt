@@ -43,7 +43,12 @@ internal fun AllContactsRow(
     modifier: Modifier = Modifier,
     clipShape: Shape,
     contact: Contact,
-    onAction: (ContactUiAction) -> Unit
+    onAction: (ContactUiAction) -> Unit,
+    // Shown under the contact in the Recent view, where contacts of all aliases are mixed
+    aliasEmail: String? = null,
+    lastUsedTimestamp: Double? = null,
+    // False when the contact record wasn't found, so it can't be blocked from here
+    canToggle: Boolean = true
 ) {
     val context = LocalContext.current
     Row(
@@ -80,14 +85,32 @@ internal fun AllContactsRow(
                 text = if (contact.blockForward) {
                     stringResource(R.string.blocked)
                 } else {
-                    val lastEmail = contact.lastEmailSentTimestamp ?: contact.creationTimestamp
+                    val lastEmail = lastUsedTimestamp ?: contact.lastEmailSentTimestamp ?: contact.creationTimestamp
                     lastEmail.relativeDateTime(context)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (contact.blockForward) SlColor.Red else MaterialTheme.colorScheme.secondary
             )
+            aliasEmail?.let {
+                Text(
+                    text = stringResource(R.string.via_alias, it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis
+                )
+            }
         }
 
+        if (canToggle) {
+            BlockSwitch(contact = contact, onAction = onAction)
+        }
+    }
+}
+
+@Composable
+private fun BlockSwitch(contact: Contact, onAction: (ContactUiAction) -> Unit) {
+    Row {
         Spacer(modifier = Modifier.width(Spacing.medium))
 
         val toggleDescription = stringResource(R.string.forward_emails_from, contact.email)

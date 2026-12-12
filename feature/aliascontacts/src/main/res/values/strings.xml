@@ -41,6 +41,12 @@
     <string name="clear">Clear</string>
     <string name="no_matching_contacts">No matching contacts</string>
     <string name="contact_search_hint">Searching the contacts loaded so far. More aliases load as you scroll. For aliases with 20+ contacts, tap Load more to search the rest.</string>
+    <string name="contact_filters">View and filters</string>
+    <string name="view">View</string>
+    <string name="view_recent">Recent: last 25 contacts used</string>
+    <string name="view_by_alias">By alias: all contacts</string>
+    <string name="via_alias">via %s</string>
+    <string name="recent_contacts_hint">The 25 contacts with the latest emails across your aliases. Tap a contact to email them from its alias.</string>
     <string name="load_more_contacts">Load more contacts</string>
     <plurals name="aliases_checked">
         <item quantity="one">%d alias checked</item>

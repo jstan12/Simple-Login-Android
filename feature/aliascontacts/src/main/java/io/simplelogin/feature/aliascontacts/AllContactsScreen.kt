@@ -58,6 +58,7 @@ import io.simplelogin.core.designsystem.RetryButton
 import io.simplelogin.core.designsystem.theme.SlColor
 import io.simplelogin.core.designsystem.theme.Spacing
 import io.simplelogin.core.model.api.Contact
+import io.simplelogin.core.model.preferences.ContactsViewMode
 import io.simplelogin.core.model.ui.ContactUiAction
 
 /** Lists the contacts of every alias, grouped by alias. */
@@ -76,14 +77,18 @@ fun AllContactsScreen(
     var showDomainFilter by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val visibleGroups = remember(state.groups, query) { state.groups.search(query) }
+    val visibleRecent = remember(state.recent, query) { state.recent.searchRecent(query) }
+    val isRecent = state.viewMode == ContactsViewMode.RECENT
+    val hasResults = if (isRecent) visibleRecent.isNotEmpty() else visibleGroups.isNotEmpty()
 
     if (showDomainFilter) {
         DomainFilterDialog(
+            viewMode = state.viewMode,
             knownDomains = state.knownDomains,
             hiddenDomains = state.hiddenDomains,
-            onSave = {
+            onSave = { viewMode, hiddenDomains ->
                 showDomainFilter = false
-                viewModel.setHiddenDomains(it)
+                viewModel.saveFilters(viewMode = viewMode, hiddenDomains = hiddenDomains)
             },
             onDismiss = { showDomainFilter = false }
         )
@@ -136,7 +141,7 @@ fun AllContactsScreen(
             ContactSearchField(query = query, onQueryChange = { query = it })
             PullToRefreshBox(
                 modifier = Modifier.fillMaxSize(),
-                isRefreshing = state.isRefreshing && state.groups.isNotEmpty(),
+                isRefreshing = state.isRefreshing && hasResults,
                 onRefresh = viewModel::refresh
             ) {
                 LazyColumn(
@@ -144,35 +149,67 @@ fun AllContactsScreen(
                     state = listState,
                     contentPadding = PaddingValues(Spacing.regular)
                 ) {
-                    if (state.groups.isNotEmpty()) {
+                    if (hasResults) {
                         item(key = "hint") {
                             Text(
                                 modifier = Modifier.padding(bottom = Spacing.regular),
-                                text = stringResource(
-                                    if (query.isBlank()) R.string.all_contacts_hint else R.string.contact_search_hint
-                                ),
+                                text = stringResource(hintText(isRecent = isRecent, isSearching = query.isNotBlank())),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
                     }
 
-                    visibleGroups.forEach { group ->
-                        aliasGroup(
-                            group = group,
-                            onAction = viewModel::handleAction,
-                            onLoadMore = { viewModel.loadMoreContacts(group.alias.id) }
-                        )
+                    if (isRecent) {
+                        recentContacts(recent = visibleRecent, onAction = viewModel::handleAction)
+                    } else {
+                        visibleGroups.forEach { group ->
+                            aliasGroup(
+                                group = group,
+                                onAction = viewModel::handleAction,
+                                onLoadMore = { viewModel.loadMoreContacts(group.alias.id) }
+                            )
+                        }
                     }
 
                     listFooter(
                         state = state,
                         isSearching = query.isNotBlank(),
-                        hasResults = visibleGroups.isNotEmpty(),
+                        hasResults = hasResults,
                         onRetry = viewModel::retry
                     )
                 }
             }
+        }
+    }
+}
+
+private fun hintText(isRecent: Boolean, isSearching: Boolean): Int = when {
+    isRecent -> R.string.recent_contacts_hint
+    isSearching -> R.string.contact_search_hint
+    else -> R.string.all_contacts_hint
+}
+
+private fun LazyListScope.recentContacts(
+    recent: List<RecentContact>,
+    onAction: (Contact, ContactUiAction) -> Unit
+) {
+    val lastIndex = recent.lastIndex
+    itemsIndexed(
+        items = recent,
+        key = { _, item -> "recent_${item.reverseAliasAddress}" }
+    ) { index, item ->
+        val contact = item.contactForActions
+        AllContactsRow(
+            clipShape = groupedRowShape(isFirst = index == 0, isLast = index == lastIndex),
+            contact = contact,
+            onAction = { onAction(contact, it) },
+            aliasEmail = item.alias.email,
+            lastUsedTimestamp = item.timestamp,
+            canToggle = item.contact != null
+        )
+        if (index < lastIndex) {
+            HorizontalDivider()
         }
     }
 }

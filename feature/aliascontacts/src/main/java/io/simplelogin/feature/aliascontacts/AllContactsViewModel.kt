@@ -21,6 +21,7 @@ import io.simplelogin.core.model.api.ApiError
 import io.simplelogin.core.model.api.ApiKey
 import io.simplelogin.core.model.api.Contact
 import io.simplelogin.core.model.api.ContactID
+import io.simplelogin.core.model.preferences.ContactsViewMode
 import io.simplelogin.core.model.ui.AliasFilterMode
 import io.simplelogin.core.model.ui.ContactUiAction
 import io.simplelogin.core.network.BaseUrlProvider
@@ -91,11 +92,44 @@ internal class AllContactsViewModel @AssistedInject constructor(
         _stateFlow.update { it.copy(knownDomains = it.knownDomains + domains) }
     }
 
-    /** Save which alias domains to hide and reload the list. */
-    fun setHiddenDomains(domains: Set<String>) {
+    /** Save the view mode and which alias domains to hide, then reload the list. */
+    fun saveFilters(viewMode: ContactsViewMode, hiddenDomains: Set<String>) {
         viewModelScope.launch {
-            updateDeviceSettings.invoke { it.copy(hiddenContactDomains = domains) }
+            updateDeviceSettings.invoke {
+                it.copy(contactsViewMode = viewMode, hiddenContactDomains = hiddenDomains)
+            }
             refresh()
+        }
+    }
+
+    private val recentContactsLoader = RecentContactsLoader(
+        fetchAliasPage = { page ->
+            withRetry(description = "alias list page $page") {
+                aliasesDatasource.fetchAliases(apiKey = apiKey, filterMode = AliasFilterMode.ENABLED, pageId = page)
+            }.mapValue { it.aliases }
+        },
+        fetchActivities = { alias ->
+            withRetry(description = "activities of ${alias.email}") {
+                aliasDetailsDatasource.getActivities(apiKey = apiKey, aliasId = alias.id, page = 0)
+            }
+        },
+        fetchContactPage = ::fetchContactPage,
+        isHidden = { it.domain in _stateFlow.value.hiddenDomains },
+        onAliasesSeen = { aliases -> addKnownDomains(aliases.map { it.domain }) },
+        semaphore = requestSemaphore
+    )
+
+    private suspend fun loadRecent() {
+        when (val result = recentContactsLoader.load()) {
+            is Result.Failure -> {
+                val details = describeFailure(result.error)
+                Log.w(TAG, details)
+                _stateFlow.update {
+                    it.copy(isRefreshing = false, error = result.error, errorDetails = details)
+                }
+            }
+
+            is Result.Success -> _stateFlow.update { it.copy(recent = result.value, isRefreshing = false) }
         }
     }
 
@@ -108,17 +142,29 @@ internal class AllContactsViewModel @AssistedInject constructor(
         loadJob?.cancel()
         _stateFlow.update {
             // Keep settings and domain list, reset everything else
-            AllContactsState.Default.copy(knownDomains = it.knownDomains, hiddenDomains = it.hiddenDomains)
+            AllContactsState.Default.copy(
+                viewMode = it.viewMode,
+                knownDomains = it.knownDomains,
+                hiddenDomains = it.hiddenDomains
+            )
         }
         loadJob = viewModelScope.launch {
-            loadAliasPages(startPage = 0)
+            val settings = observeDeviceSettings().first()
+            _stateFlow.update {
+                it.copy(viewMode = settings.contactsViewMode, hiddenDomains = settings.hiddenContactDomains)
+            }
+            when (settings.contactsViewMode) {
+                ContactsViewMode.RECENT -> loadRecent()
+                ContactsViewMode.BY_ALIAS -> loadAliasPages(startPage = 0)
+            }
         }
     }
 
     fun loadMoreIfNeeded() {
         val state = _stateFlow.value
         val isBusy = state.isRefreshing || state.isLoadingMore
-        if (!state.canLoadMore || isBusy || state.error != null) return
+        val canLoad = state.viewMode == ContactsViewMode.BY_ALIAS && state.canLoadMore && state.error == null
+        if (!canLoad || isBusy) return
         _stateFlow.update { it.copy(isLoadingMore = true) }
         loadJob = viewModelScope.launch {
             loadAliasPages(startPage = state.nextAliasPage)
@@ -127,6 +173,10 @@ internal class AllContactsViewModel @AssistedInject constructor(
 
     fun retry() {
         val state = _stateFlow.value
+        if (state.viewMode == ContactsViewMode.RECENT) {
+            refresh()
+            return
+        }
         _stateFlow.update {
             it.copy(
                 error = null,
@@ -152,6 +202,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
                 ContactUiActionResult.DELETED ->
                     _stateFlow.update { state ->
                         state.copy(
+                            recent = state.recent.filterNot { it.contact?.id == contact.id },
                             groups = state.groups
                                 .map { group ->
                                     group.copy(contacts = group.contacts.filterNot { it.id == contact.id })
@@ -170,6 +221,9 @@ internal class AllContactsViewModel @AssistedInject constructor(
             state.copy(
                 groups = state.groups.map { group ->
                     group.copy(contacts = group.contacts.map { if (it.id == id) transform(it) else it })
+                },
+                recent = state.recent.map { recent ->
+                    recent.contact?.takeIf { it.id == id }?.let { recent.copy(contact = transform(it)) } ?: recent
                 }
             )
         }

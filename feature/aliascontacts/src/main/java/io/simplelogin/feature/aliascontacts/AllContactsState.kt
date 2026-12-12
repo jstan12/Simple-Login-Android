@@ -3,6 +3,7 @@ package io.simplelogin.feature.aliascontacts
 import io.simplelogin.core.model.api.Alias
 import io.simplelogin.core.model.api.ApiError
 import io.simplelogin.core.model.api.Contact
+import io.simplelogin.core.model.preferences.ContactsViewMode
 
 internal data class AliasWithContacts(
     val alias: Alias,
@@ -18,6 +19,9 @@ internal val Alias.domain: String
     get() = email.substringAfterLast('@').lowercase()
 
 internal data class AllContactsState(
+    val viewMode: ContactsViewMode = ContactsViewMode.RECENT,
+    // Contacts of the RECENT view mode
+    val recent: List<RecentContact> = emptyList(),
     // Only aliases that have at least one contact, in the same order as the alias list
     val groups: List<AliasWithContacts> = emptyList(),
     // Next page of aliases to scan for contacts
@@ -37,6 +41,15 @@ internal data class AllContactsState(
 
     companion object {
         val Default = AllContactsState()
+    }
+}
+
+internal fun List<RecentContact>.searchRecent(query: String): List<RecentContact> {
+    val trimmedQuery = query.trim()
+    if (trimmedQuery.isEmpty()) return this
+    return filter {
+        it.email.contains(trimmedQuery, ignoreCase = true) ||
+            it.alias.email.contains(trimmedQuery, ignoreCase = true)
     }
 }
 
