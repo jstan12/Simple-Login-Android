@@ -60,41 +60,69 @@ internal class RecentContactsLoader(
     private val onAliasesSeen: (List<Alias>) -> Unit,
     private val semaphore: Semaphore
 ) {
-    suspend fun load(): Result<List<RecentAliasGroup>, ApiError> =
-        when (val result = fetchRecentAliases()) {
-            is Result.Failure -> Result.Failure(result.error)
-            is Result.Success -> loadGroups(result.value)
-        }
+    // Aliases with email activity, most recent first, fetched so far
+    private val candidates = mutableListOf<Alias>()
+    private var nextAliasPage = 0
+    private var noMoreAliasPages = false
+    private var shownAliasCount = 0
+    private var pastPinned = false
 
-    /** Aliases come pinned first, then by latest activity. Read pages until past the pinned ones. */
-    private suspend fun fetchRecentAliases(): Result<List<Alias>, ApiError> {
-        val aliases = mutableListOf<Alias>()
-        var page = 0
-        var error: ApiError? = null
-        var done = false
-        while (!done && error == null) {
-            when (val result = fetchAliasPage(page)) {
-                is Result.Failure -> error = result.error
-                is Result.Success -> {
-                    onAliasesSeen(result.value)
-                    aliases += result.value
-                    page += 1
-                    val pastPinned = result.value.any { !it.pinned }
-                    done = pastPinned || result.value.size < PAGE_SIZE || page >= MAX_ALIAS_PAGES
+    /** Start over from the most recently used alias. */
+    fun reset() {
+        candidates.clear()
+        nextAliasPage = 0
+        noMoreAliasPages = false
+        shownAliasCount = 0
+        pastPinned = false
+    }
+
+    val hasMore: Boolean
+        get() = shownAliasCount < candidates.size || !noMoreAliasPages
+
+    /** Load the next [ALIAS_COUNT] most recently used aliases with their latest contacts. */
+    suspend fun loadNext(): Result<List<RecentAliasGroup>, ApiError> =
+        when (val result = fetchCandidates(count = shownAliasCount + ALIAS_COUNT)) {
+            is Result.Failure -> Result.Failure(result.error)
+            is Result.Success -> {
+                val aliases = candidates.drop(shownAliasCount).take(ALIAS_COUNT)
+                loadGroups(aliases).also {
+                    if (it is Result.Success) shownAliasCount += aliases.size
                 }
             }
         }
-        return if (error != null) {
-            Result.Failure(error)
-        } else {
-            Result.Success(
-                aliases
-                    .filter { it.latestActivity != null && !isHidden(it) }
-                    .sortedByDescending { it.sortTimestamp }
-                    .take(ALIAS_COUNT)
-            )
+
+    /**
+     * Fetch alias pages until there are [count] candidates. Aliases come pinned first, then by
+     * latest activity, so also read on until past the pinned ones before picking the most recent.
+     */
+    private suspend fun fetchCandidates(count: Int): Result<Unit, ApiError> {
+        var error: ApiError? = null
+        while (error == null && !noMoreAliasPages && needsMoreCandidates(count)) {
+            when (val result = fetchAliasPage(nextAliasPage)) {
+                is Result.Failure -> error = result.error
+                is Result.Success -> {
+                    val aliases = result.value
+                    onAliasesSeen(aliases)
+                    nextAliasPage += 1
+                    noMoreAliasPages = aliases.size < PAGE_SIZE
+                    pastPinned = pastPinned || aliases.any { !it.pinned }
+                    val knownIds = candidates.map { it.id }.toSet()
+                    val newCandidates = aliases.filter {
+                        it.latestActivity != null && !isHidden(it) && it.id !in knownIds
+                    }
+                    // Only the pinned ones of the first pages can be newer than aliases already shown
+                    val unshown = (candidates.drop(shownAliasCount) + newCandidates)
+                        .sortedByDescending { it.sortTimestamp }
+                    val shown = candidates.take(shownAliasCount)
+                    candidates.clear()
+                    candidates += shown + unshown
+                }
+            }
         }
+        return if (error != null) Result.Failure(error) else Result.Success(Unit)
     }
+
+    private fun needsMoreCandidates(count: Int) = candidates.size < count || !pastPinned
 
     private suspend fun loadGroups(aliases: List<Alias>): Result<List<RecentAliasGroup>, ApiError> {
         val results = coroutineScope {
@@ -156,6 +184,5 @@ internal class RecentContactsLoader(
     companion object {
         const val ALIAS_COUNT = 5
         const val CONTACTS_PER_ALIAS = 5
-        private const val MAX_ALIAS_PAGES = 3
     }
 }

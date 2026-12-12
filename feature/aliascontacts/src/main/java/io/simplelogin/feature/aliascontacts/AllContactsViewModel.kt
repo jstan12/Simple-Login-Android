@@ -137,7 +137,8 @@ internal class AllContactsViewModel @AssistedInject constructor(
         }
 
     private suspend fun loadRecent() {
-        when (val result = recentContactsLoader.load()) {
+        recentContactsLoader.reset()
+        when (val result = recentContactsLoader.loadNext()) {
             is Result.Failure -> {
                 val details = describeFailure(result.error)
                 Log.w(TAG, details)
@@ -146,7 +147,33 @@ internal class AllContactsViewModel @AssistedInject constructor(
                 }
             }
 
-            is Result.Success -> _stateFlow.update { it.copy(recent = result.value, isRefreshing = false) }
+            is Result.Success -> _stateFlow.update {
+                it.copy(recent = result.value, canLoadMore = recentContactsLoader.hasMore, isRefreshing = false)
+            }
+        }
+    }
+
+    /** Recent view: add the next 5 most recently used aliases. */
+    fun loadNextRecent() {
+        val state = _stateFlow.value
+        if (state.isRefreshing || state.isLoadingMore || !state.canLoadMore) return
+        _stateFlow.update { it.copy(isLoadingMore = true) }
+        loadJob = viewModelScope.launch {
+            when (val result = recentContactsLoader.loadNext()) {
+                is Result.Failure -> {
+                    _stateFlow.update { it.copy(isLoadingMore = false) }
+                    showSnackbarFailure(result.error.description(context))
+                }
+
+                is Result.Success -> _stateFlow.update { state ->
+                    val knownAliasIds = state.recent.map { it.alias.id }.toSet()
+                    state.copy(
+                        recent = state.recent + result.value.filterNot { it.alias.id in knownAliasIds },
+                        canLoadMore = recentContactsLoader.hasMore,
+                        isLoadingMore = false
+                    )
+                }
+            }
         }
     }
 

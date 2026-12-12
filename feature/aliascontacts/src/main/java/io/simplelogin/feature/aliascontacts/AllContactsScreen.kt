@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -164,6 +165,11 @@ fun AllContactsScreen(
                         visibleRecent.forEach { group ->
                             recentGroup(group = group, onAction = viewModel::handleAction)
                         }
+                        if (state.canLoadMore && !state.isLoadingMore && !state.isRefreshing) {
+                            item(key = "load_next_recent") {
+                                LoadNextRecentButton(onClick = viewModel::loadNextRecent)
+                            }
+                        }
                     } else {
                         visibleGroups.forEach { group ->
                             aliasGroup(
@@ -256,6 +262,15 @@ private fun LazyListScope.aliasGroup(
         item(key = "load_more_${group.alias.id.value}") {
             LoadMoreContactsRow(isLoading = group.isLoadingMoreContacts, onClick = onLoadMore)
             Spacer(modifier = Modifier.height(Spacing.large))
+        }
+    }
+}
+
+@Composable
+private fun LoadNextRecentButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        OutlinedButton(onClick = onClick) {
+            Text(text = stringResource(R.string.load_next_aliases, RecentContactsLoader.ALIAS_COUNT))
         }
     }
 }

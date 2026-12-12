@@ -47,6 +47,7 @@
     <string name="view_by_alias">By alias: all contacts</string>
     <string name="via_alias">via %s</string>
     <string name="recent_contacts_hint">The 5 latest contacts of your 5 most recently used aliases. Tap a contact to email them from its alias.</string>
+    <string name="load_next_aliases">Load next %d aliases</string>
     <string name="load_more_contacts">Load more contacts</string>
     <plurals name="aliases_checked">
         <item quantity="one">%d alias checked</item>
