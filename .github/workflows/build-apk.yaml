@@ -18,12 +18,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # The runner image ships with the Android SDK; just add the platform this app compiles against
-      - name: Install SDK platform
+      # The runner image ships with the Android SDK. Accept the licenses so the
+      # Android Gradle plugin can download the platform this app compiles against.
+      - name: Accept Android SDK licenses
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-37"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
