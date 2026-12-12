@@ -1,5 +1,6 @@
 package io.simplelogin.feature.aliascontacts
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,9 +8,13 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import io.simplelogin.core.common.PAGE_SIZE
+import io.simplelogin.core.common.usecase.ShowSnackbarFailureUseCase
+import io.simplelogin.core.designsystem.description
 import io.simplelogin.core.model.Result
 import io.simplelogin.core.model.api.Alias
+import io.simplelogin.core.model.api.AliasId
 import io.simplelogin.core.model.api.ApiError
 import io.simplelogin.core.model.api.ApiKey
 import io.simplelogin.core.model.api.Contact
@@ -47,7 +52,9 @@ internal class AllContactsViewModel @AssistedInject constructor(
     private val aliasesDatasource: AliasesRemoteDatasource,
     private val aliasDetailsDatasource: AliasDetailsRemoteDatasource,
     private val actionHandler: ContactUiActionHandler,
-    private val baseUrlProvider: BaseUrlProvider
+    private val baseUrlProvider: BaseUrlProvider,
+    private val showSnackbarFailure: ShowSnackbarFailureUseCase,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
     private val _stateFlow = MutableStateFlow(AllContactsState.Default)
     val stateFlow: StateFlow<AllContactsState> = _stateFlow.asStateFlow()
@@ -201,7 +208,7 @@ internal class AllContactsViewModel @AssistedInject constructor(
     private suspend fun fetchContacts(aliases: List<Alias>): Result<Pair<Int, List<AliasWithContacts>>, ApiError> {
         val results = coroutineScope {
             aliases.map { alias ->
-                async { requestSemaphore.withPermit { fetchAllContacts(alias) } }
+                async { requestSemaphore.withPermit { fetchFirstContacts(alias) } }
             }.awaitAll()
         }
 
@@ -215,29 +222,49 @@ internal class AllContactsViewModel @AssistedInject constructor(
         return Result.Success(aliases.size to groups)
     }
 
-    private suspend fun fetchAllContacts(alias: Alias): Result<AliasWithContacts, ApiError> {
-        val contacts = mutableListOf<Contact>()
-        var page = 0
-        var hasMorePages = true
-        while (hasMorePages) {
-            when (
-                val result = withRetry(description = "contacts of ${alias.email} page $page") {
-                    aliasDetailsDatasource.getContacts(
-                        apiKey = apiKey,
-                        aliasId = alias.id,
-                        page = page
-                    )
+    private suspend fun fetchFirstContacts(alias: Alias): Result<AliasWithContacts, ApiError> =
+        fetchContactPage(alias = alias, page = 0).mapValue { contacts ->
+            AliasWithContacts(
+                alias = alias,
+                contacts = contacts,
+                nextContactPage = 1,
+                hasMoreContacts = contacts.size >= PAGE_SIZE
+            )
+        }
+
+    private suspend fun fetchContactPage(alias: Alias, page: Int): Result<List<Contact>, ApiError> =
+        withRetry(description = "contacts of ${alias.email} page $page") {
+            aliasDetailsDatasource.getContacts(apiKey = apiKey, aliasId = alias.id, page = page)
+        }
+
+    fun loadMoreContacts(aliasId: AliasId) {
+        val group = _stateFlow.value.groups.firstOrNull { it.alias.id == aliasId } ?: return
+        if (!group.hasMoreContacts || group.isLoadingMoreContacts) return
+        updateGroup(aliasId) { it.copy(isLoadingMoreContacts = true) }
+        viewModelScope.launch {
+            when (val result = fetchContactPage(alias = group.alias, page = group.nextContactPage)) {
+                is Result.Failure -> {
+                    updateGroup(aliasId) { it.copy(isLoadingMoreContacts = false) }
+                    showSnackbarFailure(result.error.description(context))
                 }
-            ) {
-                is Result.Failure -> return Result.Failure(result.error)
-                is Result.Success -> {
-                    contacts += result.value
-                    hasMorePages = result.value.size >= PAGE_SIZE
-                    page += 1
+
+                is Result.Success -> updateGroup(aliasId) {
+                    val knownContactIds = it.contacts.map { contact -> contact.id }.toSet()
+                    it.copy(
+                        contacts = it.contacts + result.value.filterNot { contact -> contact.id in knownContactIds },
+                        nextContactPage = it.nextContactPage + 1,
+                        hasMoreContacts = result.value.size >= PAGE_SIZE,
+                        isLoadingMoreContacts = false
+                    )
                 }
             }
         }
-        return Result.Success(AliasWithContacts(alias = alias, contacts = contacts))
+    }
+
+    private fun updateGroup(aliasId: AliasId, transform: (AliasWithContacts) -> AliasWithContacts) {
+        _stateFlow.update { state ->
+            state.copy(groups = state.groups.map { if (it.alias.id == aliasId) transform(it) else it })
+        }
     }
 
     /**

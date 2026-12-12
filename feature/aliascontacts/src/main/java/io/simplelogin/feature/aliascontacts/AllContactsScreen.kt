@@ -1,6 +1,9 @@
 package io.simplelogin.feature.aliascontacts
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -45,6 +50,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import io.simplelogin.core.designsystem.RetryButton
 import io.simplelogin.core.designsystem.theme.SlColor
 import io.simplelogin.core.designsystem.theme.Spacing
+import io.simplelogin.core.model.api.Contact
+import io.simplelogin.core.model.ui.ContactUiAction
 
 /** Lists the contacts of every alias, grouped by alias. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,31 +125,77 @@ fun AllContactsScreen(
                 }
 
                 state.groups.forEach { group ->
-                    stickyHeader(key = "alias_${group.alias.id.value}") {
-                        AliasHeader(email = group.alias.email, contactCount = group.contacts.size)
-                    }
-
-                    val lastIndex = group.contacts.lastIndex
-                    itemsIndexed(
-                        items = group.contacts,
-                        key = { _, contact -> "contact_${contact.id}" }
-                    ) { index, contact ->
-                        AllContactsRow(
-                            clipShape = groupedRowShape(isFirst = index == 0, isLast = index == lastIndex),
-                            contact = contact,
-                            onAction = { viewModel.handleAction(contact = contact, action = it) }
-                        )
-
-                        if (index < lastIndex) {
-                            HorizontalDivider()
-                        } else {
-                            Spacer(modifier = Modifier.height(Spacing.large))
-                        }
-                    }
+                    aliasGroup(
+                        group = group,
+                        onAction = viewModel::handleAction,
+                        onLoadMore = { viewModel.loadMoreContacts(group.alias.id) }
+                    )
                 }
 
                 listFooter(state = state, onRetry = viewModel::retry)
             }
+        }
+    }
+}
+
+private fun LazyListScope.aliasGroup(
+    group: AliasWithContacts,
+    onAction: (Contact, ContactUiAction) -> Unit,
+    onLoadMore: () -> Unit
+) {
+    stickyHeader(key = "alias_${group.alias.id.value}") {
+        AliasHeader(
+            email = group.alias.email,
+            contactCount = group.contacts.size,
+            hasMore = group.hasMoreContacts
+        )
+    }
+
+    val lastIndex = group.contacts.lastIndex
+    itemsIndexed(
+        items = group.contacts,
+        key = { _, contact -> "contact_${contact.id}" }
+    ) { index, contact ->
+        val isLast = index == lastIndex && !group.hasMoreContacts
+        AllContactsRow(
+            clipShape = groupedRowShape(isFirst = index == 0, isLast = isLast),
+            contact = contact,
+            onAction = { onAction(contact, it) }
+        )
+
+        if (isLast) {
+            Spacer(modifier = Modifier.height(Spacing.large))
+        } else {
+            HorizontalDivider()
+        }
+    }
+
+    if (group.hasMoreContacts) {
+        item(key = "load_more_${group.alias.id.value}") {
+            LoadMoreContactsRow(isLoading = group.isLoadingMoreContacts, onClick = onLoadMore)
+            Spacer(modifier = Modifier.height(Spacing.large))
+        }
+    }
+}
+
+@Composable
+private fun LoadMoreContactsRow(isLoading: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(groupedRowShape(isFirst = false, isLast = true))
+            .background(SlColor.ContentContainerBackgroundColor)
+            .clickable(enabled = !isLoading, onClick = onClick)
+            .padding(Spacing.mediumLarge),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(modifier = Modifier.size(Spacing.large))
+        } else {
+            Text(
+                text = stringResource(R.string.load_more_contacts),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }
@@ -192,14 +245,19 @@ private fun groupedRowShape(isFirst: Boolean, isLast: Boolean): RoundedCornerSha
 }
 
 @Composable
-private fun AliasHeader(email: String, contactCount: Int) {
+private fun AliasHeader(email: String, contactCount: Int, hasMore: Boolean) {
     Surface(color = SlColor.BackgroundColor) {
         Text(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.regular)
                 .padding(bottom = Spacing.small),
-            text = pluralStringResource(R.plurals.alias_contacts_header, contactCount, email, contactCount),
+            text = pluralStringResource(
+                if (hasMore) R.plurals.alias_contacts_header_more else R.plurals.alias_contacts_header,
+                contactCount,
+                email,
+                contactCount
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.secondary,
             maxLines = 1,

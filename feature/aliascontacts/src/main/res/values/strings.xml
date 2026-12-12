@@ -29,6 +29,11 @@
         <item quantity="one">%1$s · %2$d contact</item>
         <item quantity="other">%1$s · %2$d contacts</item>
     </plurals>
+    <plurals name="alias_contacts_header_more">
+        <item quantity="one">%1$s · %2$d+ contact</item>
+        <item quantity="other">%1$s · %2$d+ contacts</item>
+    </plurals>
+    <string name="load_more_contacts">Load more contacts</string>
     <plurals name="aliases_checked">
         <item quantity="one">%d alias checked</item>
         <item quantity="other">%d aliases checked</item>

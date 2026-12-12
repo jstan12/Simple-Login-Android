@@ -6,7 +6,12 @@ import io.simplelogin.core.model.api.Contact
 
 internal data class AliasWithContacts(
     val alias: Alias,
-    val contacts: List<Contact>
+    val contacts: List<Contact>,
+    // Next contact page of this alias. Some aliases have thousands of contacts,
+    // so only the first page is loaded up front and the rest on demand.
+    val nextContactPage: Int = 1,
+    val hasMoreContacts: Boolean = false,
+    val isLoadingMoreContacts: Boolean = false
 )
 
 internal data class AllContactsState(
