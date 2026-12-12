@@ -17,7 +17,9 @@ data class DevicePreferences(
         .toList(),
     val defaultPrefix: DefaultPrefix = DefaultPrefix.RANDOM_WORD,
     val prefixRandomCharacterCount: Int = 5,
-    val contactCellSelection: ContactCellSelection = ContactCellSelection.Default
+    val contactCellSelection: ContactCellSelection = ContactCellSelection.Default,
+    // Alias domains whose contacts are not shown on the all-contacts screen
+    val hiddenContactDomains: Set<String> = emptySet()
 ) {
     companion object {
         val Default = DevicePreferences()

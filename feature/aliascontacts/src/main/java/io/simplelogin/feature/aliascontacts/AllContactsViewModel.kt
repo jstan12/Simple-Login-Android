@@ -10,7 +10,9 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.simplelogin.core.common.PAGE_SIZE
+import io.simplelogin.core.common.usecase.ObserveDeviceSettingsUseCase
 import io.simplelogin.core.common.usecase.ShowSnackbarFailureUseCase
+import io.simplelogin.core.common.usecase.UpdateDeviceSettingsUseCase
 import io.simplelogin.core.designsystem.description
 import io.simplelogin.core.model.Result
 import io.simplelogin.core.model.api.Alias
@@ -24,6 +26,7 @@ import io.simplelogin.core.model.ui.ContactUiAction
 import io.simplelogin.core.network.BaseUrlProvider
 import io.simplelogin.core.network.datasource.AliasDetailsRemoteDatasource
 import io.simplelogin.core.network.datasource.AliasesRemoteDatasource
+import io.simplelogin.core.network.datasource.CustomDomainsRemoteDatasource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -33,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -54,7 +58,10 @@ internal class AllContactsViewModel @AssistedInject constructor(
     private val actionHandler: ContactUiActionHandler,
     private val baseUrlProvider: BaseUrlProvider,
     private val showSnackbarFailure: ShowSnackbarFailureUseCase,
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val customDomainsDatasource: CustomDomainsRemoteDatasource,
+    private val observeDeviceSettings: ObserveDeviceSettingsUseCase,
+    private val updateDeviceSettings: UpdateDeviceSettingsUseCase
 ) : ViewModel() {
     private val _stateFlow = MutableStateFlow(AllContactsState.Default)
     val stateFlow: StateFlow<AllContactsState> = _stateFlow.asStateFlow()
@@ -67,6 +74,31 @@ internal class AllContactsViewModel @AssistedInject constructor(
     private val apiKey: ApiKey
         get() = ApiKey(apiKeyValue)
 
+    init {
+        viewModelScope.launch {
+            observeDeviceSettings().collect { settings ->
+                _stateFlow.update { it.copy(hiddenDomains = settings.hiddenContactDomains) }
+            }
+        }
+        viewModelScope.launch {
+            customDomainsDatasource.getCustomDomains(apiKey).onSuccess { domains ->
+                addKnownDomains(domains.value.map { it.domainName.lowercase() })
+            }
+        }
+    }
+
+    private fun addKnownDomains(domains: Collection<String>) {
+        _stateFlow.update { it.copy(knownDomains = it.knownDomains + domains) }
+    }
+
+    /** Save which alias domains to hide and reload the list. */
+    fun setHiddenDomains(domains: Set<String>) {
+        viewModelScope.launch {
+            updateDeviceSettings.invoke { it.copy(hiddenContactDomains = domains) }
+            refresh()
+        }
+    }
+
     @AssistedFactory
     interface Factory {
         fun create(apiKeyValue: String): AllContactsViewModel
@@ -74,7 +106,10 @@ internal class AllContactsViewModel @AssistedInject constructor(
 
     fun refresh() {
         loadJob?.cancel()
-        _stateFlow.value = AllContactsState.Default
+        _stateFlow.update {
+            // Keep settings and domain list, reset everything else
+            AllContactsState.Default.copy(knownDomains = it.knownDomains, hiddenDomains = it.hiddenDomains)
+        }
         loadJob = viewModelScope.launch {
             loadAliasPages(startPage = 0)
         }
@@ -202,7 +237,14 @@ internal class AllContactsViewModel @AssistedInject constructor(
             }
         ) {
             is Result.Failure -> Result.Failure(result.error)
-            is Result.Success -> fetchContacts(aliases = result.value.aliases)
+            is Result.Success -> {
+                val aliases = result.value.aliases
+                addKnownDomains(aliases.map { it.domain })
+                val hiddenDomains = observeDeviceSettings().first().hiddenContactDomains
+                fetchContacts(aliases = aliases.filterNot { it.domain in hiddenDomains })
+                    // Count every alias of the page, hidden ones included, to know if there are more pages
+                    .mapValue { (_, groups) -> aliases.size to groups }
+            }
         }
 
     private suspend fun fetchContacts(aliases: List<Alias>): Result<Pair<Int, List<AliasWithContacts>>, ApiError> {

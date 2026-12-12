@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -37,7 +38,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +68,19 @@ fun AllContactsScreen(
     }
     val state by viewModel.stateFlow.collectAsState()
     val listState = rememberLazyListState()
+    var showDomainFilter by remember { mutableStateOf(false) }
+
+    if (showDomainFilter) {
+        DomainFilterDialog(
+            knownDomains = state.knownDomains,
+            hiddenDomains = state.hiddenDomains,
+            onSave = {
+                showDomainFilter = false
+                viewModel.setHiddenDomains(it)
+            },
+            onDismiss = { showDomainFilter = false }
+        )
+    }
 
     val reachedEnd by remember {
         derivedStateOf {
@@ -94,6 +110,14 @@ fun AllContactsScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = stringResource(R.string.close)
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showDomainFilter = true }) {
+                        Icon(
+                            imageVector = Icons.Default.FilterList,
+                            contentDescription = stringResource(R.string.domains_to_show)
                         )
                     }
                 },

@@ -14,6 +14,9 @@ internal data class AliasWithContacts(
     val isLoadingMoreContacts: Boolean = false
 )
 
+internal val Alias.domain: String
+    get() = email.substringAfterLast('@').lowercase()
+
 internal data class AllContactsState(
     // Only aliases that have at least one contact, in the same order as the alias list
     val groups: List<AliasWithContacts> = emptyList(),
@@ -23,6 +26,9 @@ internal data class AllContactsState(
     val isRefreshing: Boolean = true,
     val canLoadMore: Boolean = false,
     val isLoadingMore: Boolean = false,
+    // Domains of the aliases seen so far plus the user's custom domains, for the domain filter
+    val knownDomains: Set<String> = emptySet(),
+    val hiddenDomains: Set<String> = emptySet(),
     val error: ApiError? = null,
     val errorDetails: String? = null
 ) {
