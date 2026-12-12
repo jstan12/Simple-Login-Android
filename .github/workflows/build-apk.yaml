@@ -1,8 +1,8 @@
 name: Build debug APK
 
+# Push only: a pull_request trigger would build the same commit twice
 on:
   push:
-  pull_request:
   workflow_dispatch:
 
 jobs:
