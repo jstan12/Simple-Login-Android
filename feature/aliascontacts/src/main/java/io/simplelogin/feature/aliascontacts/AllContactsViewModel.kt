@@ -1,0 +1,228 @@
+package io.simplelogin.feature.aliascontacts
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.simplelogin.core.common.PAGE_SIZE
+import io.simplelogin.core.model.Result
+import io.simplelogin.core.model.api.Alias
+import io.simplelogin.core.model.api.ApiError
+import io.simplelogin.core.model.api.ApiKey
+import io.simplelogin.core.model.api.Contact
+import io.simplelogin.core.model.api.ContactID
+import io.simplelogin.core.model.ui.AliasFilterMode
+import io.simplelogin.core.model.ui.ContactUiAction
+import io.simplelogin.core.network.datasource.AliasDetailsRemoteDatasource
+import io.simplelogin.core.network.datasource.AliasesRemoteDatasource
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+/**
+ * The SimpleLogin API only lists contacts per alias, so this view model pages through
+ * the aliases and fetches every contact page of each alias to build one combined list.
+ */
+@HiltViewModel(assistedFactory = AllContactsViewModel.Factory::class)
+internal class AllContactsViewModel @AssistedInject constructor(
+    @Assisted private val apiKeyValue: String,
+    private val aliasesDatasource: AliasesRemoteDatasource,
+    private val aliasDetailsDatasource: AliasDetailsRemoteDatasource,
+    private val actionHandler: ContactUiActionHandler
+) : ViewModel() {
+    private val _stateFlow = MutableStateFlow(AllContactsState.Default)
+    val stateFlow: StateFlow<AllContactsState> = _stateFlow.asStateFlow()
+
+    // Limit parallel requests so we don't hit the API rate limit
+    private val requestSemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
+    private var loadJob: Job? = null
+
+    private val apiKey: ApiKey
+        get() = ApiKey(apiKeyValue)
+
+    @AssistedFactory
+    interface Factory {
+        fun create(apiKeyValue: String): AllContactsViewModel
+    }
+
+    fun refresh() {
+        loadJob?.cancel()
+        _stateFlow.value = AllContactsState.Default
+        loadJob = viewModelScope.launch {
+            loadAliasPages(startPage = 0)
+        }
+    }
+
+    fun loadMoreIfNeeded() {
+        val state = _stateFlow.value
+        val isBusy = state.isRefreshing || state.isLoadingMore
+        if (!state.canLoadMore || isBusy || state.error != null) return
+        _stateFlow.update { it.copy(isLoadingMore = true) }
+        loadJob = viewModelScope.launch {
+            loadAliasPages(startPage = state.nextAliasPage)
+        }
+    }
+
+    fun retry() {
+        val state = _stateFlow.value
+        _stateFlow.update {
+            it.copy(
+                error = null,
+                isRefreshing = state.groups.isEmpty(),
+                isLoadingMore = state.groups.isNotEmpty()
+            )
+        }
+        loadJob = viewModelScope.launch {
+            loadAliasPages(startPage = state.nextAliasPage)
+        }
+    }
+
+    fun handleAction(contact: Contact, action: ContactUiAction) {
+        viewModelScope.launch {
+            when (actionHandler.handleContactAction(apiKey = apiKey, contact = contact, action = action)) {
+                ContactUiActionResult.BLOCKED ->
+                    updateContact(contact.id) { it.copy(blockForward = true) }
+
+                ContactUiActionResult.UNBLOCKED ->
+                    updateContact(contact.id) { it.copy(blockForward = false) }
+
+                ContactUiActionResult.DELETED ->
+                    _stateFlow.update { state ->
+                        state.copy(
+                            groups = state.groups
+                                .map { group ->
+                                    group.copy(contacts = group.contacts.filterNot { it.id == contact.id })
+                                }
+                                .filter { it.contacts.isNotEmpty() }
+                        )
+                    }
+
+                ContactUiActionResult.NONE -> Unit
+            }
+        }
+    }
+
+    private fun updateContact(id: ContactID, transform: (Contact) -> Contact) {
+        _stateFlow.update { state ->
+            state.copy(
+                groups = state.groups.map { group ->
+                    group.copy(contacts = group.contacts.map { if (it.id == id) transform(it) else it })
+                }
+            )
+        }
+    }
+
+    /**
+     * Scan alias pages starting at [startPage] until we found enough new contacts to fill the screen
+     * or there are no more aliases. Aliases without contacts are skipped, so one alias page
+     * can produce no rows at all.
+     */
+    private suspend fun loadAliasPages(startPage: Int) {
+        var page = startPage
+        var newContactCount = 0
+        var canLoadMore = false
+        do {
+            when (val result = fetchAliasPage(page)) {
+                is Result.Failure -> {
+                    _stateFlow.update {
+                        it.copy(
+                            nextAliasPage = page,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            error = result.error
+                        )
+                    }
+                    return
+                }
+
+                is Result.Success -> {
+                    val (aliasCount, groups) = result.value
+                    newContactCount += groups.sumOf { it.contacts.size }
+                    canLoadMore = aliasCount >= PAGE_SIZE
+                    page += 1
+                    _stateFlow.update {
+                        // Aliases are sorted by latest activity, so one can move to the next page
+                        // while we scan. Skip aliases we already have to keep list keys unique.
+                        val knownAliasIds = it.groups.map { group -> group.alias.id }.toSet()
+                        it.copy(
+                            groups = it.groups + groups.filterNot { group -> group.alias.id in knownAliasIds },
+                            nextAliasPage = page,
+                            checkedAliasCount = it.checkedAliasCount + aliasCount,
+                            canLoadMore = canLoadMore
+                        )
+                    }
+                }
+            }
+        } while (canLoadMore && newContactCount < MIN_NEW_CONTACTS_PER_LOAD)
+
+        _stateFlow.update { it.copy(isRefreshing = false, isLoadingMore = false) }
+    }
+
+    /** Returns the number of aliases on the page and the aliases of that page that have contacts. */
+    private suspend fun fetchAliasPage(page: Int): Result<Pair<Int, List<AliasWithContacts>>, ApiError> =
+        when (
+            val result = aliasesDatasource.fetchAliases(
+                apiKey = apiKey,
+                filterMode = AliasFilterMode.ALL,
+                pageId = page
+            )
+        ) {
+            is Result.Failure -> Result.Failure(result.error)
+            is Result.Success -> fetchContacts(aliases = result.value.aliases)
+        }
+
+    private suspend fun fetchContacts(aliases: List<Alias>): Result<Pair<Int, List<AliasWithContacts>>, ApiError> {
+        val results = coroutineScope {
+            aliases.map { alias ->
+                async { requestSemaphore.withPermit { fetchAllContacts(alias) } }
+            }.awaitAll()
+        }
+
+        val groups = mutableListOf<AliasWithContacts>()
+        for (result in results) {
+            when (result) {
+                is Result.Failure -> return Result.Failure(result.error)
+                is Result.Success -> if (result.value.contacts.isNotEmpty()) groups += result.value
+            }
+        }
+        return Result.Success(aliases.size to groups)
+    }
+
+    private suspend fun fetchAllContacts(alias: Alias): Result<AliasWithContacts, ApiError> {
+        val contacts = mutableListOf<Contact>()
+        var page = 0
+        var hasMorePages = true
+        while (hasMorePages) {
+            when (
+                val result = aliasDetailsDatasource.getContacts(
+                    apiKey = apiKey,
+                    aliasId = alias.id,
+                    page = page
+                )
+            ) {
+                is Result.Failure -> return Result.Failure(result.error)
+                is Result.Success -> {
+                    contacts += result.value
+                    hasMorePages = result.value.size >= PAGE_SIZE
+                    page += 1
+                }
+            }
+        }
+        return Result.Success(AliasWithContacts(alias = alias, contacts = contacts))
+    }
+
+    private companion object {
+        const val MAX_CONCURRENT_REQUESTS = 4
+        const val MIN_NEW_CONTACTS_PER_LOAD = 10
+    }
+}

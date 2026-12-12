@@ -1,0 +1,29 @@
+package io.simplelogin.feature.aliascontacts
+
+import io.simplelogin.core.model.api.Alias
+import io.simplelogin.core.model.api.ApiError
+import io.simplelogin.core.model.api.Contact
+
+internal data class AliasWithContacts(
+    val alias: Alias,
+    val contacts: List<Contact>
+)
+
+internal data class AllContactsState(
+    // Only aliases that have at least one contact, in the same order as the alias list
+    val groups: List<AliasWithContacts> = emptyList(),
+    // Next page of aliases to scan for contacts
+    val nextAliasPage: Int = 0,
+    val checkedAliasCount: Int = 0,
+    val isRefreshing: Boolean = true,
+    val canLoadMore: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val error: ApiError? = null
+) {
+    val contactCount: Int
+        get() = groups.sumOf { it.contacts.size }
+
+    companion object {
+        val Default = AllContactsState()
+    }
+}

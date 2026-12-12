@@ -107,6 +107,12 @@ class AppRootViewModel @Inject constructor(
         }
     }
 
+    fun showAllContactsScreen() {
+        addToBackStackWithApiKey { apiKey ->
+            AllContactsDestination(apiKey.value)
+        }
+    }
+
     fun showMailboxesScreen() {
         addToBackStackWithApiKey { apiKey ->
             MailboxesDestination(apiKey.value)

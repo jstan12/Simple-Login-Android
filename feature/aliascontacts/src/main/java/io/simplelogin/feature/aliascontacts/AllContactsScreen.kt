@@ -1,0 +1,218 @@
+package io.simplelogin.feature.aliascontacts
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import io.simplelogin.core.designsystem.RetryButton
+import io.simplelogin.core.designsystem.theme.SlColor
+import io.simplelogin.core.designsystem.theme.Spacing
+
+/** Lists the contacts of every alias, grouped by alias. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AllContactsScreen(
+    apiKeyValue: String,
+    onDismiss: () -> Unit
+) {
+    val viewModel = hiltViewModel { factory: AllContactsViewModel.Factory ->
+        factory.create(apiKeyValue = apiKeyValue)
+    }
+    val state by viewModel.stateFlow.collectAsState()
+    val listState = rememberLazyListState()
+
+    val reachedEnd by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleItem = layoutInfo.visibleItemsInfo.lastOrNull()
+            lastVisibleItem != null && lastVisibleItem.index >= layoutInfo.totalItemsCount - 1
+        }
+    }
+
+    LaunchedEffect(reachedEnd, state.canLoadMore, state.isRefreshing, state.isLoadingMore) {
+        if (reachedEnd) {
+            viewModel.loadMoreIfNeeded()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+    }
+
+    Scaffold(
+        containerColor = SlColor.BackgroundColor,
+        topBar = {
+            TopAppBar(
+                title = { Text(text = stringResource(R.string.contacts)) },
+                navigationIcon = {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.close)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+            )
+        }
+    ) { innerPadding ->
+        PullToRefreshBox(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize(),
+            isRefreshing = state.isRefreshing && state.groups.isNotEmpty(),
+            onRefresh = viewModel::refresh
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(Spacing.regular)
+            ) {
+                if (state.groups.isNotEmpty()) {
+                    item(key = "hint") {
+                        Text(
+                            modifier = Modifier.padding(bottom = Spacing.regular),
+                            text = stringResource(R.string.all_contacts_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                state.groups.forEach { group ->
+                    stickyHeader(key = "alias_${group.alias.id.value}") {
+                        AliasHeader(email = group.alias.email, contactCount = group.contacts.size)
+                    }
+
+                    val lastIndex = group.contacts.lastIndex
+                    itemsIndexed(
+                        items = group.contacts,
+                        key = { _, contact -> "contact_${contact.id}" }
+                    ) { index, contact ->
+                        AllContactsRow(
+                            clipShape = groupedRowShape(isFirst = index == 0, isLast = index == lastIndex),
+                            contact = contact,
+                            onAction = { viewModel.handleAction(contact = contact, action = it) }
+                        )
+
+                        if (index < lastIndex) {
+                            HorizontalDivider()
+                        } else {
+                            Spacer(modifier = Modifier.height(Spacing.large))
+                        }
+                    }
+                }
+
+                listFooter(state = state, onRetry = viewModel::retry)
+            }
+        }
+    }
+}
+
+private fun LazyListScope.listFooter(state: AllContactsState, onRetry: () -> Unit) {
+    val isLoading = state.isRefreshing || state.isLoadingMore
+    if (isLoading && (state.groups.isEmpty() || state.isLoadingMore)) {
+        item(key = "loading") {
+            LoadingContacts(checkedAliasCount = state.checkedAliasCount)
+        }
+    }
+
+    if (!isLoading && state.error == null && state.groups.isEmpty()) {
+        item(key = "empty") {
+            Text(
+                text = stringResource(R.string.no_contacts),
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+    }
+
+    state.error?.let {
+        item(key = "error") {
+            RetryButton(
+                modifier = Modifier.fillMaxWidth(),
+                error = it,
+                onRetry = onRetry
+            )
+        }
+    }
+}
+
+private fun groupedRowShape(isFirst: Boolean, isLast: Boolean): RoundedCornerShape {
+    val top = if (isFirst) Spacing.regular else 0.dp
+    val bottom = if (isLast) Spacing.regular else 0.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+@Composable
+private fun AliasHeader(email: String, contactCount: Int) {
+    Surface(color = SlColor.BackgroundColor) {
+        Text(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.regular)
+                .padding(bottom = Spacing.small),
+            text = pluralStringResource(R.plurals.alias_contacts_header, contactCount, email, contactCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis
+        )
+    }
+}
+
+@Composable
+private fun LoadingContacts(checkedAliasCount: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Spacing.regular),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.medium)
+    ) {
+        CircularProgressIndicator()
+        if (checkedAliasCount > 0) {
+            Text(
+                text = pluralStringResource(R.plurals.aliases_checked, checkedAliasCount, checkedAliasCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+    }
+}
