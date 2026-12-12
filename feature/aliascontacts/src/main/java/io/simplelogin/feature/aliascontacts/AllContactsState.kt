@@ -39,3 +39,20 @@ internal data class AllContactsState(
         val Default = AllContactsState()
     }
 }
+
+/**
+ * The API has no contact search, so search runs over the contacts loaded so far.
+ * A contact matches on its email or on the email of its alias.
+ */
+internal fun List<AliasWithContacts>.search(query: String): List<AliasWithContacts> {
+    val trimmedQuery = query.trim()
+    if (trimmedQuery.isEmpty()) return this
+    return mapNotNull { group ->
+        if (group.alias.email.contains(trimmedQuery, ignoreCase = true)) {
+            group
+        } else {
+            val contacts = group.contacts.filter { it.email.contains(trimmedQuery, ignoreCase = true) }
+            if (contacts.isEmpty()) null else group.copy(contacts = contacts)
+        }
+    }
+}

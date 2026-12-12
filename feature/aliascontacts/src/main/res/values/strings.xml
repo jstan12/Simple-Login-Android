@@ -37,6 +37,10 @@
     <string name="domains_to_show_description">Contacts of aliases on unchecked domains are not loaded.</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
+    <string name="search_contacts">Search contacts</string>
+    <string name="clear">Clear</string>
+    <string name="no_matching_contacts">No matching contacts</string>
+    <string name="contact_search_hint">Searching the contacts loaded so far. More aliases load as you scroll. For aliases with 20+ contacts, tap Load more to search the rest.</string>
     <string name="load_more_contacts">Load more contacts</string>
     <plurals name="aliases_checked">
         <item quantity="one">%d alias checked</item>

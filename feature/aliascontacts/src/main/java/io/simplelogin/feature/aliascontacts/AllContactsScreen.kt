@@ -19,14 +19,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +43,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +73,8 @@ fun AllContactsScreen(
     val state by viewModel.stateFlow.collectAsState()
     val listState = rememberLazyListState()
     var showDomainFilter by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val visibleGroups = remember(state.groups, query) { state.groups.search(query) }
 
     if (showDomainFilter) {
         DomainFilterDialog(
@@ -125,38 +131,46 @@ fun AllContactsScreen(
             )
         }
     ) { innerPadding ->
-        PullToRefreshBox(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
-            isRefreshing = state.isRefreshing && state.groups.isNotEmpty(),
-            onRefresh = viewModel::refresh
-        ) {
-            LazyColumn(
+        Column(modifier = Modifier.padding(innerPadding)) {
+            ContactSearchField(query = query, onQueryChange = { query = it })
+            PullToRefreshBox(
                 modifier = Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(Spacing.regular)
+                isRefreshing = state.isRefreshing && state.groups.isNotEmpty(),
+                onRefresh = viewModel::refresh
             ) {
-                if (state.groups.isNotEmpty()) {
-                    item(key = "hint") {
-                        Text(
-                            modifier = Modifier.padding(bottom = Spacing.regular),
-                            text = stringResource(R.string.all_contacts_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.secondary
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    contentPadding = PaddingValues(Spacing.regular)
+                ) {
+                    if (state.groups.isNotEmpty()) {
+                        item(key = "hint") {
+                            Text(
+                                modifier = Modifier.padding(bottom = Spacing.regular),
+                                text = stringResource(
+                                    if (query.isBlank()) R.string.all_contacts_hint else R.string.contact_search_hint
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+
+                    visibleGroups.forEach { group ->
+                        aliasGroup(
+                            group = group,
+                            onAction = viewModel::handleAction,
+                            onLoadMore = { viewModel.loadMoreContacts(group.alias.id) }
                         )
                     }
-                }
 
-                state.groups.forEach { group ->
-                    aliasGroup(
-                        group = group,
-                        onAction = viewModel::handleAction,
-                        onLoadMore = { viewModel.loadMoreContacts(group.alias.id) }
+                    listFooter(
+                        state = state,
+                        isSearching = query.isNotBlank(),
+                        hasResults = visibleGroups.isNotEmpty(),
+                        onRetry = viewModel::retry
                     )
                 }
-
-                listFooter(state = state, onRetry = viewModel::retry)
             }
         }
     }
@@ -224,18 +238,44 @@ private fun LoadMoreContactsRow(isLoading: Boolean, onClick: () -> Unit) {
     }
 }
 
-private fun LazyListScope.listFooter(state: AllContactsState, onRetry: () -> Unit) {
+@Composable
+private fun ContactSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.regular),
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        placeholder = { Text(text = stringResource(R.string.search_contacts)) },
+        leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(imageVector = Icons.Default.Clear, contentDescription = stringResource(R.string.clear))
+                }
+            }
+        }
+    )
+}
+
+private fun LazyListScope.listFooter(
+    state: AllContactsState,
+    isSearching: Boolean,
+    hasResults: Boolean,
+    onRetry: () -> Unit
+) {
     val isLoading = state.isRefreshing || state.isLoadingMore
-    if (isLoading && (state.groups.isEmpty() || state.isLoadingMore)) {
+    if (isLoading && (!hasResults || state.isLoadingMore)) {
         item(key = "loading") {
             LoadingContacts(checkedAliasCount = state.checkedAliasCount)
         }
     }
 
-    if (!isLoading && state.error == null && state.groups.isEmpty()) {
+    if (!isLoading && state.error == null && !hasResults) {
         item(key = "empty") {
             Text(
-                text = stringResource(R.string.no_contacts),
+                text = stringResource(if (isSearching) R.string.no_matching_contacts else R.string.no_contacts),
                 color = MaterialTheme.colorScheme.secondary
             )
         }
