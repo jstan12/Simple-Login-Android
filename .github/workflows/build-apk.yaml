@@ -31,6 +31,14 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assemblePlaystoreDebug
 
+      - name: Show app ID and signing certificate
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for apk in app/build/outputs/apk/playstore/debug/*.apk; do
+            "$BUILD_TOOLS/aapt2" dump badging "$apk" | grep '^package:'
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$apk"
+          done
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
