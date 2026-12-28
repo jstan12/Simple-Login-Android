@@ -43,6 +43,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Own app ID, so Google Play doesn't match this build to the store app and offer to update it
+            applicationIdSuffix = ".custom"
+        }
+
         release {
             isMinifyEnabled = false
             proguardFiles(
